@@ -1,12 +1,17 @@
 import "dotenv/config";
 
+import {
+    adminAppointmentTemplate,
+    customerThankYouTemplate,
+} from "../template/appointmentEmailTemplates.js";
+
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
 const sendBrevoEmail = async ({
     to,
     toName,
     subject,
-    textContent,
+    htmlContent,
     replyTo,
 }) => {
     const apiKey = process.env.BREVO_API_KEY;
@@ -25,14 +30,16 @@ const sendBrevoEmail = async ({
             name: "Aura Well Therapy Center",
             email: senderEmail,
         },
+
         to: [
             {
                 email: to,
                 name: toName,
             },
         ],
+
         subject,
-        textContent,
+        htmlContent,
     };
 
     if (replyTo) {
@@ -41,11 +48,13 @@ const sendBrevoEmail = async ({
 
     const response = await fetch(BREVO_API_URL, {
         method: "POST",
+
         headers: {
             accept: "application/json",
             "content-type": "application/json",
             "api-key": apiKey,
         },
+
         body: JSON.stringify(emailData),
     });
 
@@ -53,8 +62,8 @@ const sendBrevoEmail = async ({
 
     if (!response.ok) {
         throw new Error(
-            `Brevo email error (${response.status}): ${
-                result?.message || JSON.stringify(result)
+            `Brevo error (${response.status}): ${
+                result?.message || "Unable to send email"
             }`
         );
     }
@@ -74,6 +83,15 @@ class Controller {
                 });
             }
 
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+            if (!emailRegex.test(email)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please provide a valid email address.",
+                });
+            }
+
             const receiverEmail =
                 process.env.APPOINTMENT_RECEIVER_EMAIL;
 
@@ -83,21 +101,19 @@ class Controller {
                 );
             }
 
-            // Send notification email to Aura Well Therapy Center
+            // Send appointment details to Aura Well admin
             const adminEmailPromise = sendBrevoEmail({
                 to: receiverEmail,
                 toName: "Aura Well Therapy Center",
-                subject: "New Appointment Inquiry!",
-                textContent: `
-A user submitted details on your spa website.
+                subject: `New Appointment Inquiry - ${name}`,
 
-Appointment Type: ${type}
-Name: ${name}
-Email: ${email}
-Phone: ${phone}
-                `.trim(),
+                htmlContent: adminAppointmentTemplate({
+                    name,
+                    email,
+                    type,
+                    phone,
+                }),
 
-                // Clicking Reply will reply directly to the customer
                 replyTo: {
                     email,
                     name,
@@ -108,17 +124,12 @@ Phone: ${phone}
             const customerEmailPromise = sendBrevoEmail({
                 to: email,
                 toName: name,
-                subject: "Thank You for Contacting Us",
-                textContent: `
-Hi ${name},
+                subject: "We Received Your Request | Aura Well",
 
-Thank you for reaching out to Aura Well Therapy Center.
-
-We have received your ${type} request and will get back to you soon.
-
-Regards,
-Aura Well Therapy Center
-                `.trim(),
+                htmlContent: customerThankYouTemplate({
+                    name,
+                    type,
+                }),
 
                 replyTo: {
                     email: receiverEmail,
@@ -126,7 +137,6 @@ Aura Well Therapy Center
                 },
             });
 
-            // Send both emails together
             await Promise.all([
                 adminEmailPromise,
                 customerEmailPromise,
@@ -134,7 +144,8 @@ Aura Well Therapy Center
 
             return res.status(200).json({
                 success: true,
-                message: "Appointment request received and emails sent.",
+                message:
+                    "Appointment request received and emails sent successfully.",
             });
         } catch (error) {
             console.error("Appointment email error:", error);
